@@ -1,3 +1,4 @@
+
 name: Auto Chat YouTube APK
 
 "on":
@@ -23,8 +24,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Preparar Android
-        uses: android-actions/setup-android@v3
+      - name: Aceitar licencas Android
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+
+      - name: Instalar ferramentas Android
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools"
 
       - name: Compilar APK
         run: gradle assembleDebug
