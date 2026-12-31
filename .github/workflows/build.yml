@@ -1,0 +1,11 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Preparar ambiente
+        run: echo "Preparando compilação do Auto Chat YouTube"
