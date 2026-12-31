@@ -1,6 +1,6 @@
 name: Auto Chat YouTube APK
 
-on:
+"on":
   workflow_dispatch:
 
 jobs:
