@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
 
     private static final int RC_PICK_ACCOUNT = 1001;
     private static final int RC_AUTHORIZATION = 2001;
+    private static final int RC_NOTIFICACOES = 3001;
 
     private static final String YOUTUBE_SCOPE =
             "https://www.googleapis.com/auth/youtube.force-ssl";
@@ -109,6 +110,23 @@ public class MainActivity extends Activity {
         });
 
         setContentView(tela);
+
+        solicitarNotificacoes();
+    }
+
+    private void solicitarNotificacoes() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+
+            requestPermissions(
+                    new String[]{
+                            android.Manifest.permission.POST_NOTIFICATIONS
+                    },
+                    RC_NOTIFICACOES
+            );
+        }
     }
 
     private void escolherConta() {
