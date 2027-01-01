@@ -2,6 +2,7 @@
 package com.autochatyoutube.app;
 
 import android.app.Activity;
+import android.accounts.Account;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.os.Bundle;
@@ -14,20 +15,29 @@ import android.text.InputType;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.AccountPicker;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 
 public class MainActivity extends Activity {
 
+    private static final int RC_PICK_ACCOUNT = 1001;
     private static final int RC_AUTHORIZATION = 2001;
+
     private static final String YOUTUBE_SCOPE =
             "https://www.googleapis.com/auth/youtube.force-ssl";
 
     private EditText mensagem, tempo, link;
-    private TextView status;
+    private TextView status, contasTexto;
     private Spinner unidade;
+
+    private final ArrayList<String> contas = new ArrayList<>();
+    private final ArrayList<String> tokens = new ArrayList<>();
+
+    private int indiceConta = 0;
     private long intervaloMillis;
 
     @Override
@@ -54,33 +64,27 @@ public class MainActivity extends Activity {
         mensagem.setHint("Digite sua mensagem");
         tela.addView(mensagem);
 
-        TextView tituloTempo = new TextView(this);
-        tituloTempo.setText("TEMPO ENTRE MENSAGENS");
-        tituloTempo.setTextColor(Color.BLACK);
-        tela.addView(tituloTempo);
-
         tempo = new EditText(this);
-        tempo.setHint("Digite o tempo");
+        tempo.setHint("Intervalo entre mensagens");
         tempo.setInputType(InputType.TYPE_CLASS_NUMBER);
         tela.addView(tempo);
 
         unidade = new Spinner(this);
-        String[] unidades = {
-                "Milissegundos (ms)",
-                "Segundos",
-                "Minutos"
-        };
-
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+        unidade.setAdapter(new ArrayAdapter<>(
                 this,
-                android.R.layout.simple_spinner_item,
-                unidades
-        );
-        adapter.setDropDownViewResource(
-                android.R.layout.simple_spinner_dropdown_item
-        );
-        unidade.setAdapter(adapter);
+                android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Milissegundos (ms)", "Segundos", "Minutos"}
+        ));
         tela.addView(unidade);
+
+        Button adicionar = new Button(this);
+        adicionar.setText("ADICIONAR CONTA GOOGLE");
+        tela.addView(adicionar);
+
+        contasTexto = new TextView(this);
+        contasTexto.setText("Nenhuma conta selecionada");
+        contasTexto.setTextColor(Color.BLACK);
+        tela.addView(contasTexto);
 
         Button iniciar = new Button(this);
         iniciar.setText("INICIAR");
@@ -95,10 +99,71 @@ public class MainActivity extends Activity {
         status.setTextColor(Color.BLACK);
         tela.addView(status);
 
+        adicionar.setOnClickListener(v -> escolherConta());
         iniciar.setOnClickListener(v -> iniciarProcesso());
-        parar.setOnClickListener(v -> pararProcesso());
+        parar.setOnClickListener(v -> {
+            stopService(new Intent(this, ChatService.class));
+            status.setText("PARADO");
+        });
 
         setContentView(tela);
+    }
+
+    private void escolherConta() {
+        AccountPicker.AccountChooserOptions options =
+                new AccountPicker.AccountChooserOptions.Builder()
+                        .setAllowableAccountsTypes(
+                                Arrays.asList("com.google")
+                        )
+                        .build();
+
+        Intent intent = AccountPicker.newChooseAccountIntent(options);
+
+        startActivityForResult(intent, RC_PICK_ACCOUNT);
+    }
+
+    @Override
+    protected void onActivityResult(
+            int requestCode, int resultCode, Intent data) {
+
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == RC_PICK_ACCOUNT) {
+            if (resultCode == RESULT_OK && data != null) {
+                String email = data.getStringExtra(
+                        AccountPicker.KEY_ACCOUNT_NAME
+                );
+
+                if (email != null && !contas.contains(email)) {
+                    contas.add(email);
+                    atualizarContas();
+                }
+            }
+        }
+
+        if (requestCode == RC_AUTHORIZATION) {
+            if (resultCode != RESULT_OK || data == null) {
+                status.setText("Autorização cancelada.");
+                return;
+            }
+
+            try {
+                AuthorizationResult result =
+                        Identity.getAuthorizationClient(this)
+                                .getAuthorizationResultFromIntent(data);
+
+                guardarToken(result.getAccessToken());
+
+            } catch (ApiException e) {
+                status.setText("Erro na autorização: " +
+                        e.getStatusCode());
+            }
+        }
+    }
+
+    private void atualizarContas() {
+        contasTexto.setText("Contas selecionadas:\n" +
+                android.text.TextUtils.join("\n", contas));
     }
 
     private void iniciarProcesso() {
@@ -106,8 +171,9 @@ public class MainActivity extends Activity {
         String texto = mensagem.getText().toString().trim();
         String url = link.getText().toString().trim();
 
-        if (valor.isEmpty() || texto.isEmpty() || url.isEmpty()) {
-            status.setText("Preencha todos os campos.");
+        if (valor.isEmpty() || texto.isEmpty() || url.isEmpty()
+                || contas.isEmpty()) {
+            status.setText("Preencha os campos e adicione uma conta.");
             return;
         }
 
@@ -124,9 +190,6 @@ public class MainActivity extends Activity {
                 case 2:
                     intervaloMillis = Math.multiplyExact(numero, 60000L);
                     break;
-                default:
-                    status.setText("Escolha uma unidade.");
-                    return;
             }
 
             if (intervaloMillis < 1000L) {
@@ -136,22 +199,31 @@ public class MainActivity extends Activity {
 
             if (!url.startsWith("https://") &&
                     !url.startsWith("http://")) {
-                status.setText("Informe um link válido.");
+                status.setText("Link inválido.");
                 return;
             }
 
-            solicitarAutorizacao();
+            tokens.clear();
+            indiceConta = 0;
+            autorizarProximaConta();
 
-        } catch (NumberFormatException | ArithmeticException e) {
+        } catch (Exception e) {
             status.setText("Intervalo inválido.");
         }
     }
 
-    private void solicitarAutorizacao() {
-        status.setText("Solicitando autorização Google...");
+    private void autorizarProximaConta() {
+        if (indiceConta >= contas.size()) {
+            iniciarServico();
+            return;
+        }
+
+        String email = contas.get(indiceConta);
+        status.setText("Autorizando " + email);
 
         AuthorizationRequest request =
                 AuthorizationRequest.builder()
+                        .setAccount(new Account(email, "com.google"))
                         .setRequestedScopes(
                                 Arrays.asList(new Scope(YOUTUBE_SCOPE))
                         )
@@ -168,55 +240,34 @@ public class MainActivity extends Activity {
                                     null, 0, 0, 0
                             );
                         } catch (IntentSender.SendIntentException e) {
-                            status.setText(
-                                    "Não foi possível abrir a autorização."
-                            );
+                            status.setText("Erro ao abrir autorização.");
                         }
                     } else {
-                        iniciarServicoComToken(result.getAccessToken());
+                        guardarToken(result.getAccessToken());
                     }
                 })
                 .addOnFailureListener(this, e ->
-                        status.setText("Erro na autorização: " +
-                                e.getMessage()));
+                        status.setText("Erro Google: " + e.getMessage()));
     }
 
-    @Override
-    protected void onActivityResult(
-            int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-
-        if (requestCode == RC_AUTHORIZATION) {
-            if (resultCode != RESULT_OK || data == null) {
-                status.setText("Autorização cancelada.");
-                return;
-            }
-
-            try {
-                AuthorizationResult result =
-                        Identity.getAuthorizationClient(this)
-                                .getAuthorizationResultFromIntent(data);
-
-                iniciarServicoComToken(result.getAccessToken());
-
-            } catch (ApiException e) {
-                status.setText("Erro na autorização: " +
-                        e.getStatusCode());
-            }
-        }
-    }
-
-    private void iniciarServicoComToken(String token) {
+    private void guardarToken(String token) {
         if (token == null || token.isEmpty()) {
-            status.setText("Google não forneceu o token.");
+            status.setText("Token Google inválido.");
             return;
         }
 
+        tokens.add(token);
+        indiceConta++;
+        autorizarProximaConta();
+    }
+
+    private void iniciarServico() {
         Intent intent = new Intent(this, ChatService.class);
+
         intent.putExtra("videoUrl", link.getText().toString().trim());
         intent.putExtra("message", mensagem.getText().toString().trim());
         intent.putExtra("intervalMs", intervaloMillis);
-        intent.putExtra("accessToken", token);
+        intent.putStringArrayListExtra("accessTokens", tokens);
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -224,15 +275,11 @@ public class MainActivity extends Activity {
             } else {
                 startService(intent);
             }
-            status.setText("Serviço iniciado. Verificando live...");
-        } catch (Exception e) {
-            status.setText("Erro ao iniciar serviço: " + e.getMessage());
-        }
-    }
 
-    private void pararProcesso() {
-        Intent intent = new Intent(this, ChatService.class);
-        stopService(intent);
-        status.setText("PARADO");
+            status.setText("Contas autorizadas. Iniciando serviço...");
+
+        } catch (Exception e) {
+            status.setText("Erro: " + e.getMessage());
+        }
     }
 }
