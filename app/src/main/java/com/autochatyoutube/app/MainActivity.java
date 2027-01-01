@@ -3,6 +3,7 @@ package com.autochatyoutube.app;
 
 import android.app.Activity;
 import android.accounts.Account;
+import android.accounts.AccountManager;
 import android.content.Intent;
 import android.content.IntentSender;
 import android.os.Bundle;
@@ -101,6 +102,7 @@ public class MainActivity extends Activity {
 
         adicionar.setOnClickListener(v -> escolherConta());
         iniciar.setOnClickListener(v -> iniciarProcesso());
+
         parar.setOnClickListener(v -> {
             stopService(new Intent(this, ChatService.class));
             status.setText("PARADO");
@@ -118,7 +120,6 @@ public class MainActivity extends Activity {
                         .build();
 
         Intent intent = AccountPicker.newChooseAccountIntent(options);
-
         startActivityForResult(intent, RC_PICK_ACCOUNT);
     }
 
@@ -131,7 +132,7 @@ public class MainActivity extends Activity {
         if (requestCode == RC_PICK_ACCOUNT) {
             if (resultCode == RESULT_OK && data != null) {
                 String email = data.getStringExtra(
-                        AccountPicker.KEY_ACCOUNT_NAME
+                        AccountManager.KEY_ACCOUNT_NAME
                 );
 
                 if (email != null && !contas.contains(email)) {
@@ -171,9 +172,11 @@ public class MainActivity extends Activity {
         String texto = mensagem.getText().toString().trim();
         String url = link.getText().toString().trim();
 
-        if (valor.isEmpty() || texto.isEmpty() || url.isEmpty()
-                || contas.isEmpty()) {
-            status.setText("Preencha os campos e adicione uma conta.");
+        if (valor.isEmpty() || texto.isEmpty() ||
+                url.isEmpty() || contas.isEmpty()) {
+            status.setText(
+                    "Preencha os campos e adicione uma conta."
+            );
             return;
         }
 
@@ -190,6 +193,9 @@ public class MainActivity extends Activity {
                 case 2:
                     intervaloMillis = Math.multiplyExact(numero, 60000L);
                     break;
+                default:
+                    status.setText("Escolha uma unidade.");
+                    return;
             }
 
             if (intervaloMillis < 1000L) {
@@ -240,7 +246,9 @@ public class MainActivity extends Activity {
                                     null, 0, 0, 0
                             );
                         } catch (IntentSender.SendIntentException e) {
-                            status.setText("Erro ao abrir autorização.");
+                            status.setText(
+                                    "Erro ao abrir autorização."
+                            );
                         }
                     } else {
                         guardarToken(result.getAccessToken());
