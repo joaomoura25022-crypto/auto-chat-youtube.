@@ -75,7 +75,11 @@ public class MainActivity extends Activity {
         unidade.setAdapter(new ArrayAdapter<>(
                 this,
                 android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"Milissegundos (ms)", "Segundos", "Minutos"}
+                new String[]{
+                        "Milissegundos (ms)",
+                        "Segundos",
+                        "Minutos"
+                }
         ));
         tela.addView(unidade);
 
@@ -110,7 +114,6 @@ public class MainActivity extends Activity {
         });
 
         setContentView(tela);
-
         solicitarNotificacoes();
     }
 
@@ -156,8 +159,10 @@ public class MainActivity extends Activity {
                 if (email != null && !contas.contains(email)) {
                     contas.add(email);
                     atualizarContas();
+                    status.setText("Conta adicionada: " + email);
                 }
             }
+            return;
         }
 
         if (requestCode == RC_AUTHORIZATION) {
@@ -174,8 +179,10 @@ public class MainActivity extends Activity {
                 guardarToken(result.getAccessToken());
 
             } catch (ApiException e) {
-                status.setText("Erro na autorização: " +
-                        e.getStatusCode());
+                status.setText(
+                        "Erro na autorização Google: " +
+                        e.getStatusCode()
+                );
             }
         }
     }
@@ -193,7 +200,7 @@ public class MainActivity extends Activity {
         if (valor.isEmpty() || texto.isEmpty() ||
                 url.isEmpty() || contas.isEmpty()) {
             status.setText(
-                    "Preencha os campos e adicione uma conta."
+                    "Preencha todos os campos e adicione uma conta."
             );
             return;
         }
@@ -243,7 +250,7 @@ public class MainActivity extends Activity {
         }
 
         String email = contas.get(indiceConta);
-        status.setText("Autorizando " + email);
+        status.setText("Autorizando conta " + email + "...");
 
         AuthorizationRequest request =
                 AuthorizationRequest.builder()
@@ -265,7 +272,7 @@ public class MainActivity extends Activity {
                             );
                         } catch (IntentSender.SendIntentException e) {
                             status.setText(
-                                    "Erro ao abrir autorização."
+                                    "Não foi possível abrir a autorização."
                             );
                         }
                     } else {
@@ -273,7 +280,10 @@ public class MainActivity extends Activity {
                     }
                 })
                 .addOnFailureListener(this, e ->
-                        status.setText("Erro Google: " + e.getMessage()));
+                        status.setText(
+                                "Erro Google: " + e.getMessage()
+                        )
+                );
     }
 
     private void guardarToken(String token) {
@@ -284,14 +294,24 @@ public class MainActivity extends Activity {
 
         tokens.add(token);
         indiceConta++;
+
+        status.setText("Conta autorizada. Continuando...");
         autorizarProximaConta();
     }
 
     private void iniciarServico() {
         Intent intent = new Intent(this, ChatService.class);
 
-        intent.putExtra("videoUrl", link.getText().toString().trim());
-        intent.putExtra("message", mensagem.getText().toString().trim());
+        intent.putExtra(
+                "videoUrl",
+                link.getText().toString().trim()
+        );
+
+        intent.putExtra(
+                "message",
+                mensagem.getText().toString().trim()
+        );
+
         intent.putExtra("intervalMs", intervaloMillis);
         intent.putStringArrayListExtra("accessTokens", tokens);
 
@@ -302,10 +322,12 @@ public class MainActivity extends Activity {
                 startService(intent);
             }
 
-            status.setText("Contas autorizadas. Iniciando serviço...");
+            status.setText(
+                    "Contas autorizadas. Serviço iniciado."
+            );
 
         } catch (Exception e) {
-            status.setText("Erro: " + e.getMessage());
+            status.setText("Erro ao iniciar: " + e.getMessage());
         }
     }
 }
