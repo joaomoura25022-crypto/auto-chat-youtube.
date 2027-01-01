@@ -22,15 +22,12 @@ import java.util.Arrays;
 public class MainActivity extends Activity {
 
     private static final int RC_AUTHORIZATION = 2001;
-
     private static final String YOUTUBE_SCOPE =
             "https://www.googleapis.com/auth/youtube.force-ssl";
 
     private EditText mensagem, tempo, link;
-    private Button iniciar, parar;
     private TextView status;
     private Spinner unidade;
-
     private long intervaloMillis;
 
     @Override
@@ -68,7 +65,6 @@ public class MainActivity extends Activity {
         tela.addView(tempo);
 
         unidade = new Spinner(this);
-
         String[] unidades = {
                 "Milissegundos (ms)",
                 "Segundos",
@@ -80,19 +76,17 @@ public class MainActivity extends Activity {
                 android.R.layout.simple_spinner_item,
                 unidades
         );
-
         adapter.setDropDownViewResource(
                 android.R.layout.simple_spinner_dropdown_item
         );
-
         unidade.setAdapter(adapter);
         tela.addView(unidade);
 
-        iniciar = new Button(this);
+        Button iniciar = new Button(this);
         iniciar.setText("INICIAR");
         tela.addView(iniciar);
 
-        parar = new Button(this);
+        Button parar = new Button(this);
         parar.setText("PARAR");
         tela.addView(parar);
 
@@ -108,7 +102,6 @@ public class MainActivity extends Activity {
     }
 
     private void iniciarProcesso() {
-
         String valor = tempo.getText().toString().trim();
         String texto = mensagem.getText().toString().trim();
         String url = link.getText().toString().trim();
@@ -125,15 +118,12 @@ public class MainActivity extends Activity {
                 case 0:
                     intervaloMillis = numero;
                     break;
-
                 case 1:
                     intervaloMillis = Math.multiplyExact(numero, 1000L);
                     break;
-
                 case 2:
                     intervaloMillis = Math.multiplyExact(numero, 60000L);
                     break;
-
                 default:
                     status.setText("Escolha uma unidade.");
                     return;
@@ -158,7 +148,6 @@ public class MainActivity extends Activity {
     }
 
     private void solicitarAutorizacao() {
-
         status.setText("Solicitando autorização Google...");
 
         AuthorizationRequest request =
@@ -171,16 +160,12 @@ public class MainActivity extends Activity {
         Identity.getAuthorizationClient(this)
                 .authorize(request)
                 .addOnSuccessListener(this, result -> {
-
                     if (result.hasResolution()) {
                         try {
                             startIntentSenderForResult(
                                     result.getPendingIntent().getIntentSender(),
                                     RC_AUTHORIZATION,
-                                    null,
-                                    0,
-                                    0,
-                                    0
+                                    null, 0, 0, 0
                             );
                         } catch (IntentSender.SendIntentException e) {
                             status.setText(
@@ -191,23 +176,17 @@ public class MainActivity extends Activity {
                         iniciarServicoComToken(result.getAccessToken());
                     }
                 })
-                .addOnFailureListener(this, e -> {
-                    status.setText(
-                            "Erro na autorização: " + e.getMessage()
-                    );
-                });
+                .addOnFailureListener(this, e ->
+                        status.setText("Erro na autorização: " +
+                                e.getMessage()));
     }
 
     @Override
     protected void onActivityResult(
-            int requestCode,
-            int resultCode,
-            Intent data) {
-
+            int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == RC_AUTHORIZATION) {
-
             if (resultCode != RESULT_OK || data == null) {
                 status.setText("Autorização cancelada.");
                 return;
@@ -221,33 +200,21 @@ public class MainActivity extends Activity {
                 iniciarServicoComToken(result.getAccessToken());
 
             } catch (ApiException e) {
-                status.setText(
-                        "Erro ao receber autorização: " +
-                        e.getStatusCode()
-                );
+                status.setText("Erro na autorização: " +
+                        e.getStatusCode());
             }
         }
     }
 
     private void iniciarServicoComToken(String token) {
-
         if (token == null || token.isEmpty()) {
             status.setText("Google não forneceu o token.");
             return;
         }
 
         Intent intent = new Intent(this, ChatService.class);
-
-        intent.putExtra(
-                "videoUrl",
-                link.getText().toString().trim()
-        );
-
-        intent.putExtra(
-                "message",
-                mensagem.getText().toString().trim()
-        );
-
+        intent.putExtra("videoUrl", link.getText().toString().trim());
+        intent.putExtra("message", mensagem.getText().toString().trim());
         intent.putExtra("intervalMs", intervaloMillis);
         intent.putExtra("accessToken", token);
 
@@ -257,23 +224,15 @@ public class MainActivity extends Activity {
             } else {
                 startService(intent);
             }
-
             status.setText("Serviço iniciado. Verificando live...");
-
         } catch (Exception e) {
-            status.setText(
-                    "Erro ao iniciar serviço: " + e.getMessage()
-            );
+            status.setText("Erro ao iniciar serviço: " + e.getMessage());
         }
     }
 
     private void pararProcesso() {
-
         Intent intent = new Intent(this, ChatService.class);
-        intent.setAction(ChatService.ACTION_STOP);
-
-        startService(intent);
-
+        stopService(intent);
         status.setText("PARADO");
     }
 }
