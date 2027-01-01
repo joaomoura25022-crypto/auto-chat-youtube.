@@ -2,47 +2,40 @@
 package com.autochatyoutube.app;
 
 import android.app.Activity;
-import android.os.Bundle;
 import android.content.Intent;
+import android.content.IntentSender;
+import android.os.Bundle;
 import android.os.Build;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.widget.*;
 import android.text.InputType;
 
-import com.google.android.gms.auth.api.signin.GoogleSignIn;
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
-import com.google.android.gms.auth.api.signin.GoogleSignInClient;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
 
+import java.util.Arrays;
+
 public class MainActivity extends Activity {
 
-    private static final int RC_SIGN_IN = 1001;
+    private static final int RC_AUTHORIZATION = 2001;
+
     private static final String YOUTUBE_SCOPE =
             "https://www.googleapis.com/auth/youtube.force-ssl";
 
-    EditText mensagem, tempo, link;
-    Button iniciar, parar;
-    TextView status;
-    Spinner unidade;
+    private EditText mensagem, tempo, link;
+    private Button iniciar, parar;
+    private TextView status;
+    private Spinner unidade;
 
-    GoogleSignInClient signInClient;
-    long intervaloMillis;
+    private long intervaloMillis;
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        GoogleSignInOptions options =
-                new GoogleSignInOptions.Builder(
-                        GoogleSignInOptions.DEFAULT_SIGN_IN)
-                        .requestEmail()
-                        .requestScopes(new Scope(YOUTUBE_SCOPE))
-                        .build();
-
-        signInClient = GoogleSignIn.getClient(this, options);
 
         LinearLayout tela = new LinearLayout(this);
         tela.setOrientation(LinearLayout.VERTICAL);
@@ -109,7 +102,6 @@ public class MainActivity extends Activity {
         tela.addView(status);
 
         iniciar.setOnClickListener(v -> iniciarProcesso());
-
         parar.setOnClickListener(v -> pararProcesso());
 
         setContentView(tela);
@@ -133,82 +125,77 @@ public class MainActivity extends Activity {
                 case 0:
                     intervaloMillis = numero;
                     break;
+
                 case 1:
                     intervaloMillis = Math.multiplyExact(numero, 1000L);
                     break;
+
                 case 2:
                     intervaloMillis = Math.multiplyExact(numero, 60000L);
                     break;
+
                 default:
                     status.setText("Escolha uma unidade.");
                     return;
             }
 
             if (intervaloMillis < 1000L) {
-                status.setText("O intervalo mínimo é 1000 ms.");
+                status.setText("Intervalo mínimo: 1000 ms.");
                 return;
             }
 
             if (!url.startsWith("https://") &&
                     !url.startsWith("http://")) {
-                status.setText("Informe um link válido do YouTube.");
+                status.setText("Informe um link válido.");
                 return;
             }
 
-            GoogleSignInAccount conta =
-                    GoogleSignIn.getLastSignedInAccount(this);
+            solicitarAutorizacao();
 
-            if (conta != null &&
-                    conta.getGrantedScopes().contains(
-                            new Scope(YOUTUBE_SCOPE))) {
-                iniciarServico(conta.getEmail());
-            } else {
-                status.setText("Conecte sua conta Google...");
-                startActivityForResult(
-                        signInClient.getSignInIntent(),
-                        RC_SIGN_IN
-                );
-            }
-
-        } catch (ArithmeticException | NumberFormatException e) {
-            status.setText("Intervalo inválido ou muito grande.");
+        } catch (NumberFormatException | ArithmeticException e) {
+            status.setText("Intervalo inválido.");
         }
     }
 
-    private void iniciarServico(String email) {
+    private void solicitarAutorizacao() {
 
-        Intent intent = new Intent(this, ChatService.class);
+        status.setText("Solicitando autorização Google...");
 
-        intent.putExtra("videoUrl",
-                link.getText().toString().trim());
+        AuthorizationRequest request =
+                AuthorizationRequest.builder()
+                        .setRequestedScopes(
+                                Arrays.asList(new Scope(YOUTUBE_SCOPE))
+                        )
+                        .build();
 
-        intent.putExtra("message",
-                mensagem.getText().toString().trim());
+        Identity.getAuthorizationClient(this)
+                .authorize(request)
+                .addOnSuccessListener(this, result -> {
 
-        intent.putExtra("intervalMs", intervaloMillis);
-
-        intent.putExtra("accountName", email);
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent);
-            } else {
-                startService(intent);
-            }
-
-            status.setText("Serviço iniciado. Verificando conexão...");
-        } catch (Exception e) {
-            status.setText("Não foi possível iniciar: " + e.getMessage());
-        }
-    }
-
-    private void pararProcesso() {
-
-        Intent intent = new Intent(this, ChatService.class);
-        intent.setAction(ChatService.ACTION_STOP);
-        startService(intent);
-
-        status.setText("PARADO");
+                    if (result.hasResolution()) {
+                        try {
+                            startIntentSenderForResult(
+                                    result.getPendingIntent().getIntentSender(),
+                                    RC_AUTHORIZATION,
+                                    null,
+                                    0,
+                                    0,
+                                    0
+                            );
+                        } catch (IntentSender.SendIntentException e) {
+                            status.setText(
+                                    "Não foi possível abrir a autorização."
+                            );
+                        }
+                    } else {
+                        iniciarServicoComToken(result.getAccessToken());
+                    }
+                })
+                .addOnFailureListener(this, e -> {
+                    status.setText(
+                            "Erro na autorização: " + e.getMessage()
+                    );
+                });
     }
 
     @Override
@@ -219,24 +206,74 @@ public class MainActivity extends Activity {
 
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode == RC_SIGN_IN) {
-            try {
-                GoogleSignInAccount conta =
-                        GoogleSignIn.getSignedInAccountFromIntent(data)
-                                .getResult(ApiException.class);
+        if (requestCode == RC_AUTHORIZATION) {
 
-                if (conta != null && conta.getEmail() != null) {
-                    iniciarServico(conta.getEmail());
-                } else {
-                    status.setText("Conta Google não identificada.");
-                }
+            if (resultCode != RESULT_OK || data == null) {
+                status.setText("Autorização cancelada.");
+                return;
+            }
+
+            try {
+                AuthorizationResult result =
+                        Identity.getAuthorizationClient(this)
+                                .getAuthorizationResultFromIntent(data);
+
+                iniciarServicoComToken(result.getAccessToken());
 
             } catch (ApiException e) {
                 status.setText(
-                        "Erro na autenticação Google: " +
+                        "Erro ao receber autorização: " +
                         e.getStatusCode()
                 );
             }
         }
+    }
+
+    private void iniciarServicoComToken(String token) {
+
+        if (token == null || token.isEmpty()) {
+            status.setText("Google não forneceu o token.");
+            return;
+        }
+
+        Intent intent = new Intent(this, ChatService.class);
+
+        intent.putExtra(
+                "videoUrl",
+                link.getText().toString().trim()
+        );
+
+        intent.putExtra(
+                "message",
+                mensagem.getText().toString().trim()
+        );
+
+        intent.putExtra("intervalMs", intervaloMillis);
+        intent.putExtra("accessToken", token);
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+
+            status.setText("Serviço iniciado. Verificando live...");
+
+        } catch (Exception e) {
+            status.setText(
+                    "Erro ao iniciar serviço: " + e.getMessage()
+            );
+        }
+    }
+
+    private void pararProcesso() {
+
+        Intent intent = new Intent(this, ChatService.class);
+        intent.setAction(ChatService.ACTION_STOP);
+
+        startService(intent);
+
+        status.setText("PARADO");
     }
 }
