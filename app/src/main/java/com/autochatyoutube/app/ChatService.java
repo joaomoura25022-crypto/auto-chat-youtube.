@@ -38,7 +38,6 @@ public class ChatService extends Service {
     private String videoUrl;
     private String message;
     private long intervalMs;
-
     private ArrayList<String> accessTokens;
 
     @Override
@@ -168,7 +167,6 @@ public class ChatService extends Service {
                 URLEncoder.encode(videoId, "UTF-8");
 
         JSONObject result = request(address, token, null);
-
         JSONArray items = result.optJSONArray("items");
 
         if (items == null || items.length() == 0) {
@@ -357,6 +355,11 @@ public class ChatService extends Service {
 
         stopForeground(true);
         stopSelf();
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        stopChat();
     }
 
     @Override
