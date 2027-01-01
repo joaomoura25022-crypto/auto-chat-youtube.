@@ -11,8 +11,6 @@ import android.os.IBinder;
 import android.os.SystemClock;
 import android.util.Log;
 
-import com.google.android.gms.auth.GoogleAuthUtil;
-
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -38,7 +36,7 @@ public class ChatService extends Service {
 
     private String videoUrl;
     private String message;
-    private String accountName;
+    private String accessToken;
     private long intervalMs;
 
     @Override
@@ -56,11 +54,12 @@ public class ChatService extends Service {
 
         videoUrl = intent.getStringExtra("videoUrl");
         message = intent.getStringExtra("message");
-        accountName = intent.getStringExtra("accountName");
+        accessToken = intent.getStringExtra("accessToken");
         intervalMs = intent.getLongExtra("intervalMs", 60000L);
 
         if (videoUrl == null || message == null ||
-                accountName == null || intervalMs < 1000L) {
+                accessToken == null || accessToken.isEmpty() ||
+                intervalMs < 1000L) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -82,26 +81,14 @@ public class ChatService extends Service {
     }
 
     private void runChat() {
-
-        HttpURLConnection connection = null;
-
         try {
-            String scope =
-                    "oauth2:https://www.googleapis.com/auth/youtube.force-ssl";
-
-            String token = GoogleAuthUtil.getToken(
-                    this,
-                    accountName,
-                    scope
-            );
-
             String videoId = extractVideoId(videoUrl);
 
             if (videoId == null) {
                 throw new Exception("Link da live inválido.");
             }
 
-            String liveChatId = getLiveChatId(videoId, token);
+            String liveChatId = getLiveChatId(videoId, accessToken);
 
             if (liveChatId == null) {
                 throw new Exception(
@@ -109,11 +96,10 @@ public class ChatService extends Service {
                 );
             }
 
-            updateNotification("Enviando mensagens automaticamente...");
+            updateNotification("Envio automático iniciado.");
 
-            while (running) {
-
-                sendMessage(liveChatId, message, token);
+            while (running && !Thread.currentThread().isInterrupted()) {
+                sendMessage(liveChatId, message, accessToken);
 
                 Log.i(TAG, "Mensagem enviada.");
 
@@ -124,9 +110,6 @@ public class ChatService extends Service {
             Log.e(TAG, "Erro no envio automático", e);
             updateNotification("Erro: " + e.getMessage());
         } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
             stopChat();
         }
     }
@@ -134,12 +117,12 @@ public class ChatService extends Service {
     private String getLiveChatId(String videoId, String token)
             throws Exception {
 
-        String url =
+        String address =
                 "https://www.googleapis.com/youtube/v3/videos" +
                 "?part=liveStreamingDetails&id=" +
                 URLEncoder.encode(videoId, "UTF-8");
 
-        JSONObject result = request(url, token, null);
+        JSONObject result = request(address, token, null);
 
         JSONArray items = result.optJSONArray("items");
 
@@ -163,7 +146,7 @@ public class ChatService extends Service {
             String token
     ) throws Exception {
 
-        String url =
+        String address =
                 "https://www.googleapis.com/youtube/v3/liveChat/messages" +
                 "?part=snippet";
 
@@ -179,7 +162,7 @@ public class ChatService extends Service {
         JSONObject body = new JSONObject();
         body.put("snippet", snippet);
 
-        request(url, token, body.toString());
+        request(address, token, body.toString());
     }
 
     private JSONObject request(
@@ -191,72 +174,75 @@ public class ChatService extends Service {
         HttpURLConnection connection =
                 (HttpURLConnection) new URL(address).openConnection();
 
-        connection.setConnectTimeout(20000);
-        connection.setReadTimeout(20000);
-        connection.setRequestProperty(
-                "Authorization",
-                "Bearer " + token
-        );
+        try {
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(20000);
 
-        connection.setRequestProperty(
-                "Content-Type",
-                "application/json; charset=UTF-8"
-        );
+            connection.setRequestProperty(
+                    "Authorization", "Bearer " + token
+            );
 
-        if (body != null) {
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
+            connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json; charset=UTF-8"
+            );
 
-            try (OutputStream output = connection.getOutputStream()) {
-                output.write(body.getBytes("UTF-8"));
+            if (body != null) {
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(body.getBytes("UTF-8"));
+                }
+            } else {
+                connection.setRequestMethod("GET");
             }
-        } else {
-            connection.setRequestMethod("GET");
-        }
 
-        int code = connection.getResponseCode();
+            int code = connection.getResponseCode();
 
-        InputStream stream = code >= 200 && code < 300
-                ? connection.getInputStream()
-                : connection.getErrorStream();
+            InputStream stream = code >= 200 && code < 300
+                    ? connection.getInputStream()
+                    : connection.getErrorStream();
 
-        StringBuilder response = new StringBuilder();
+            StringBuilder response = new StringBuilder();
 
-        if (stream != null) {
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(stream, "UTF-8"))) {
+            if (stream != null) {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(stream, "UTF-8"))) {
 
-                String line;
+                    String line;
 
-                while ((line = reader.readLine()) != null) {
-                    response.append(line);
+                    while ((line = reader.readLine()) != null) {
+                        response.append(line);
+                    }
                 }
             }
+
+            if (code < 200 || code >= 300) {
+                throw new Exception(
+                        "YouTube API HTTP " + code + ": " + response
+                );
+            }
+
+            return new JSONObject(response.toString());
+
+        } finally {
+            connection.disconnect();
         }
-
-        connection.disconnect();
-
-        if (code < 200 || code >= 300) {
-            throw new Exception(
-                    "YouTube API HTTP " + code + ": " + response
-            );
-        }
-
-        return new JSONObject(response.toString());
     }
 
     private String extractVideoId(String url) {
-
         try {
             android.net.Uri uri = android.net.Uri.parse(url);
 
+            String host = uri.getHost();
             String id = uri.getQueryParameter("v");
 
             if (id != null && !id.isEmpty()) {
                 return id;
             }
 
-            if ("youtu.be".equals(uri.getHost())) {
+            if ("youtu.be".equals(host)) {
                 return uri.getLastPathSegment();
             }
 
@@ -274,9 +260,7 @@ public class ChatService extends Service {
     }
 
     private void createNotificationChannel() {
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
                     "Auto Chat YouTube",
@@ -291,7 +275,6 @@ public class ChatService extends Service {
     }
 
     private Notification createNotification(String text) {
-
         Notification.Builder builder;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -309,7 +292,6 @@ public class ChatService extends Service {
     }
 
     private void updateNotification(String text) {
-
         NotificationManager manager =
                 (NotificationManager) getSystemService(
                         NOTIFICATION_SERVICE
@@ -322,7 +304,6 @@ public class ChatService extends Service {
     }
 
     private void stopChat() {
-
         running = false;
 
         if (worker != null && worker != Thread.currentThread()) {
@@ -336,6 +317,11 @@ public class ChatService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+
+        if (worker != null) {
+            worker.interrupt();
+        }
+
         super.onDestroy();
     }
 
