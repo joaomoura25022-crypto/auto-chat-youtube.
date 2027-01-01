@@ -21,6 +21,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.util.ArrayList;
 
 public class ChatService extends Service {
 
@@ -36,14 +37,15 @@ public class ChatService extends Service {
 
     private String videoUrl;
     private String message;
-    private String accessToken;
     private long intervalMs;
+
+    private ArrayList<String> accessTokens;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
 
         if (intent == null) {
-            stopSelf();
+            stopChat();
             return START_NOT_STICKY;
         }
 
@@ -54,11 +56,11 @@ public class ChatService extends Service {
 
         videoUrl = intent.getStringExtra("videoUrl");
         message = intent.getStringExtra("message");
-        accessToken = intent.getStringExtra("accessToken");
         intervalMs = intent.getLongExtra("intervalMs", 60000L);
+        accessTokens = intent.getStringArrayListExtra("accessTokens");
 
         if (videoUrl == null || message == null ||
-                accessToken == null || accessToken.isEmpty() ||
+                accessTokens == null || accessTokens.isEmpty() ||
                 intervalMs < 1000L) {
             stopSelf();
             return START_NOT_STICKY;
@@ -81,6 +83,7 @@ public class ChatService extends Service {
     }
 
     private void runChat() {
+
         try {
             String videoId = extractVideoId(videoUrl);
 
@@ -88,27 +91,69 @@ public class ChatService extends Service {
                 throw new Exception("Link da live inválido.");
             }
 
-            String liveChatId = getLiveChatId(videoId, accessToken);
+            String liveChatId = null;
+
+            for (String token : accessTokens) {
+                if (!running) return;
+
+                try {
+                    liveChatId = getLiveChatId(videoId, token);
+                    if (liveChatId != null) break;
+                } catch (Exception e) {
+                    Log.e(TAG, "Erro ao localizar chat", e);
+                }
+            }
 
             if (liveChatId == null) {
                 throw new Exception(
-                        "Live não encontrada ou chat indisponível."
+                        "Não foi possível localizar o chat ativo da live."
                 );
             }
 
-            updateNotification("Envio automático iniciado.");
+            updateNotification(
+                    "Conectado. Contas: " + accessTokens.size()
+            );
 
             while (running && !Thread.currentThread().isInterrupted()) {
-                sendMessage(liveChatId, message, accessToken);
 
-                Log.i(TAG, "Mensagem enviada.");
+                for (int i = 0; i < accessTokens.size(); i++) {
 
-                SystemClock.sleep(intervalMs);
+                    if (!running ||
+                            Thread.currentThread().isInterrupted()) {
+                        break;
+                    }
+
+                    String token = accessTokens.get(i);
+
+                    try {
+                        sendMessage(liveChatId, message, token);
+
+                        updateNotification(
+                                "Mensagem enviada pela conta " +
+                                (i + 1) + " de " + accessTokens.size()
+                        );
+
+                        Log.i(TAG, "Mensagem enviada pela conta " + (i + 1));
+
+                    } catch (Exception e) {
+                        Log.e(TAG, "Falha na conta " + (i + 1), e);
+
+                        updateNotification(
+                                "Falha na conta " + (i + 1) +
+                                ": " + e.getMessage()
+                        );
+                    }
+
+                    if (running) {
+                        SystemClock.sleep(intervalMs);
+                    }
+                }
             }
 
         } catch (Exception e) {
-            Log.e(TAG, "Erro no envio automático", e);
+            Log.e(TAG, "Erro no serviço", e);
             updateNotification("Erro: " + e.getMessage());
+
         } finally {
             stopChat();
         }
@@ -220,7 +265,7 @@ public class ChatService extends Service {
 
             if (code < 200 || code >= 300) {
                 throw new Exception(
-                        "YouTube API HTTP " + code + ": " + response
+                        "YouTube HTTP " + code + ": " + response
                 );
             }
 
