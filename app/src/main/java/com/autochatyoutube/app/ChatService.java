@@ -64,11 +64,12 @@ public class ChatService extends Service {
             return START_NOT_STICKY;
         }
 
-        accessToken = tokens.get(0);
-
-        if (intervalMs < 1000L) {
-            intervalMs = 1000L;
+        if (intervalMs < 1L) {
+            pararServico();
+            return START_NOT_STICKY;
         }
+
+        accessToken = tokens.get(0);
 
         iniciarNotificacao("Conectando ao YouTube...");
 
