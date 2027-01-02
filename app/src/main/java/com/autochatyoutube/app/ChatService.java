@@ -28,16 +28,13 @@ public class ChatService extends Service {
     private static final String CHANNEL_ID = "autochat_channel";
     private static final int NOTIFICATION_ID = 1001;
 
-    private static final long MIN_INTERVAL_MS = 60000L;
-    private static final int MAX_MESSAGES = 10;
-
     private volatile boolean running = false;
     private Thread worker;
 
     private String videoUrl;
     private String message;
-    private long intervalMs;
     private String accessToken;
+    private long intervalMs;
 
     @Override
     public void onCreate() {
@@ -55,7 +52,7 @@ public class ChatService extends Service {
 
         videoUrl = intent.getStringExtra("videoUrl");
         message = intent.getStringExtra("message");
-        intervalMs = intent.getLongExtra("intervalMs", MIN_INTERVAL_MS);
+        intervalMs = intent.getLongExtra("intervalMs", 1000L);
 
         ArrayList<String> tokens =
                 intent.getStringArrayListExtra("accessTokens");
@@ -63,18 +60,17 @@ public class ChatService extends Service {
         if (videoUrl == null || message == null ||
                 tokens == null || tokens.isEmpty() ||
                 tokens.get(0) == null || tokens.get(0).isEmpty()) {
-
             pararServico();
             return START_NOT_STICKY;
         }
 
         accessToken = tokens.get(0);
 
-        if (intervalMs < MIN_INTERVAL_MS) {
-            intervalMs = MIN_INTERVAL_MS;
+        if (intervalMs < 1000L) {
+            intervalMs = 1000L;
         }
 
-        iniciarNotificacao("Preparando conexão com o YouTube...");
+        iniciarNotificacao("Conectando ao YouTube...");
 
         if (worker != null && worker.isAlive()) {
             running = false;
@@ -94,41 +90,30 @@ public class ChatService extends Service {
             String videoId = extrairVideoId(videoUrl);
 
             if (videoId == null) {
-                atualizarNotificacao("Link do YouTube inválido.");
+                atualizarNotificacao("Link inválido.");
                 return;
             }
 
-            // A consulta agora também usa o token Google.
-            String liveChatId = obterLiveChatId(videoId, accessToken);
+            String liveChatId =
+                    obterLiveChatId(videoId, accessToken);
 
             if (liveChatId == null) {
-                atualizarNotificacao(
-                        "Não foi encontrado chat ao vivo ativo."
-                );
+                atualizarNotificacao("Chat ao vivo não encontrado.");
                 return;
             }
 
             atualizarNotificacao("Chat conectado.");
 
-            int mensagensEnviadas = 0;
-
-            while (running && mensagensEnviadas < MAX_MESSAGES) {
+            while (running) {
 
                 enviarMensagem(liveChatId, message, accessToken);
-                mensagensEnviadas++;
 
-                atualizarNotificacao(
-                        "Mensagens enviadas: " + mensagensEnviadas
-                );
+                atualizarNotificacao("Mensagem enviada.");
 
-                if (mensagensEnviadas < MAX_MESSAGES && running) {
+                if (running) {
                     Thread.sleep(intervalMs);
                 }
             }
-
-            atualizarNotificacao(
-                    "Limite desta execução concluído."
-            );
 
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -152,17 +137,15 @@ public class ChatService extends Service {
                 "?part=liveStreamingDetails&id=" +
                 URLEncoder.encode(videoId, "UTF-8");
 
-        // Correção: a consulta recebe o token Bearer.
         HttpURLConnection connection =
                 abrirConexao(endpoint, token);
 
         connection.setRequestMethod("GET");
 
         try {
-            int responseCode = connection.getResponseCode();
-            String resposta = lerResposta(connection, responseCode);
-
-            verificarResposta(responseCode, resposta);
+            int code = connection.getResponseCode();
+            String resposta = lerResposta(connection, code);
+            verificarResposta(code, resposta);
 
             JSONObject json = new JSONObject(resposta);
             JSONArray items = json.optJSONArray("items");
@@ -227,12 +210,11 @@ public class ChatService extends Service {
                 output.flush();
             }
 
-            int responseCode = connection.getResponseCode();
-            String resposta = lerResposta(connection, responseCode);
+            int code = connection.getResponseCode();
+            String resposta = lerResposta(connection, code);
+            verificarResposta(code, resposta);
 
-            verificarResposta(responseCode, resposta);
-
-            Log.i(TAG, "Mensagem enviada: " + resposta);
+            Log.i(TAG, "Resposta: " + resposta);
 
         } finally {
             connection.disconnect();
@@ -244,78 +226,54 @@ public class ChatService extends Service {
             String token
     ) throws Exception {
 
-        URL url = new URL(endereco);
-
         HttpURLConnection connection =
-                (HttpURLConnection) url.openConnection();
+                (HttpURLConnection) new URL(endereco).openConnection();
 
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(20000);
 
-        if (token != null && !token.isEmpty()) {
-            connection.setRequestProperty(
-                    "Authorization",
-                    "Bearer " + token
-            );
-        }
+        connection.setRequestProperty(
+                "Authorization",
+                "Bearer " + token
+        );
 
         return connection;
     }
 
     private String lerResposta(
             HttpURLConnection connection,
-            int responseCode
+            int code
     ) throws Exception {
 
-        InputStream stream;
+        InputStream stream = code >= 200 && code < 300
+                ? connection.getInputStream()
+                : connection.getErrorStream();
 
-        if (responseCode >= 200 && responseCode < 300) {
-            stream = connection.getInputStream();
-        } else {
-            stream = connection.getErrorStream();
-        }
+        if (stream == null) return "";
 
-        if (stream == null) {
-            return "";
-        }
-
-        StringBuilder resultado = new StringBuilder();
+        StringBuilder result = new StringBuilder();
 
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(stream, "UTF-8"))) {
 
-            String linha;
-
-            while ((linha = reader.readLine()) != null) {
-                resultado.append(linha);
+            String line;
+            while ((line = reader.readLine()) != null) {
+                result.append(line);
             }
         }
 
-        return resultado.toString();
+        return result.toString();
     }
 
     private void verificarResposta(
-            int responseCode,
+            int code,
             String resposta
     ) throws Exception {
 
-        if (responseCode < 200 || responseCode >= 300) {
-
-            String motivo = "HTTP " + responseCode;
-
-            try {
-                JSONObject json = new JSONObject(resposta);
-                JSONObject error = json.optJSONObject("error");
-
-                if (error != null) {
-                    motivo += ": " +
-                            error.optString("message", resposta);
-                }
-            } catch (Exception ignored) {
-                motivo += ": " + resposta;
-            }
-
-            throw new Exception(motivo);
+        if (code < 200 || code >= 300) {
+            throw new Exception(
+                    "HTTP " + code + ": " + resposta
+            );
         }
     }
 
@@ -325,34 +283,18 @@ public class ChatService extends Service {
             String id = null;
 
             if (endereco.contains("youtu.be/")) {
-                id = endereco.substring(
-                        endereco.indexOf("youtu.be/") + 9
-                );
-
+                id = endereco.substring(endereco.indexOf("youtu.be/") + 9);
             } else if (endereco.contains("v=")) {
-                id = endereco.substring(
-                        endereco.indexOf("v=") + 2
-                );
-
+                id = endereco.substring(endereco.indexOf("v=") + 2);
             } else if (endereco.contains("/live/")) {
-                id = endereco.substring(
-                        endereco.indexOf("/live/") + 6
-                );
-
+                id = endereco.substring(endereco.indexOf("/live/") + 6);
             } else if (endereco.contains("/shorts/")) {
-                id = endereco.substring(
-                        endereco.indexOf("/shorts/") + 8
-                );
-
+                id = endereco.substring(endereco.indexOf("/shorts/") + 8);
             } else if (endereco.contains("/embed/")) {
-                id = endereco.substring(
-                        endereco.indexOf("/embed/") + 7
-                );
+                id = endereco.substring(endereco.indexOf("/embed/") + 7);
             }
 
-            if (id == null) {
-                return null;
-            }
+            if (id == null) return null;
 
             int fim = id.indexOf('&');
             if (fim >= 0) id = id.substring(0, fim);
@@ -365,15 +307,12 @@ public class ChatService extends Service {
 
             id = id.trim();
 
-            if (id.matches("[a-zA-Z0-9_-]{11}")) {
-                return id;
-            }
+            return id.matches("[a-zA-Z0-9_-]{11}") ? id : null;
 
         } catch (Exception e) {
             Log.e(TAG, "Erro ao extrair ID", e);
+            return null;
         }
-
-        return null;
     }
 
     private void criarCanalNotificacao() {
@@ -386,10 +325,6 @@ public class ChatService extends Service {
                             "Auto Chat YouTube",
                             NotificationManager.IMPORTANCE_LOW
                     );
-
-            channel.setDescription(
-                    "Notificações do Auto Chat YouTube"
-            );
 
             NotificationManager manager =
                     getSystemService(NotificationManager.class);
@@ -419,23 +354,16 @@ public class ChatService extends Service {
     }
 
     private void iniciarNotificacao(String texto) {
-        startForeground(
-                NOTIFICATION_ID,
-                criarNotificacao(texto)
-        );
+        startForeground(NOTIFICATION_ID, criarNotificacao(texto));
     }
 
     private void atualizarNotificacao(String texto) {
 
         NotificationManager manager =
-                (NotificationManager)
-                getSystemService(NOTIFICATION_SERVICE);
+                (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
 
         if (manager != null) {
-            manager.notify(
-                    NOTIFICATION_ID,
-                    criarNotificacao(texto)
-            );
+            manager.notify(NOTIFICATION_ID, criarNotificacao(texto));
         }
     }
 
