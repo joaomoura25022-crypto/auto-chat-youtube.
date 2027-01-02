@@ -18,7 +18,7 @@ private void iniciarProcesso() {
         long numero = Long.parseLong(valor);
 
         if (numero < 1) {
-            status.setText("O tempo mínimo é 1.");
+            status.setText("Digite um número a partir de 1.");
             return;
         }
 
@@ -42,20 +42,12 @@ private void iniciarProcesso() {
                 break;
 
             default:
-                status.setText("Selecione uma unidade de tempo.");
+                status.setText("Selecione a unidade de tempo.");
                 return;
-        }
-
-        if (intervaloMillis < 1000L) {
-            status.setText(
-                    "Para envio automático, o mínimo é 1 segundo."
-            );
-            return;
         }
 
         if (!url.startsWith("https://")
                 && !url.startsWith("http://")) {
-
             status.setText("Link inválido.");
             return;
         }
@@ -65,15 +57,12 @@ private void iniciarProcesso() {
         autorizarProximaConta();
 
     } catch (NumberFormatException e) {
-
         status.setText("Número inválido.");
 
     } catch (ArithmeticException e) {
-
-        status.setText("O tempo informado é muito grande.");
+        status.setText("Número muito grande.");
 
     } catch (Exception e) {
-
         status.setText("Erro: " + e.getMessage());
     }
 }
